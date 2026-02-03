@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mô phỏng Xen phủ Orbital 3D</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #050505;
+            color: white;
+        }
+
+        #ui-container {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 10;
+            background: rgba(0, 0, 0, 0.75);
+            padding: 20px;
+            border-radius: 12px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            backdrop-filter: blur(10px);
+            width: 300px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+        }
+
+        h1 {
+            font-size: 1.1rem;
+            margin: 0 0 15px 0;
+            color: #4facfe;
+            text-align: center;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .btn-group {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-bottom: 15px;
+        }
+
+        button {
+            background: #2a2a2a;
+            color: white;
+            border: 1px solid #444;
+            padding: 10px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.3s;
+            font-weight: bold;
+            font-size: 0.8rem;
+        }
+
+        button:hover {
+            background: #444;
+            border-color: #666;
+        }
+
+        button.active {
+            background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+            color: #000;
+            border-color: transparent;
+        }
+
+        #start-btn {
+            width: 100%;
+            background: #28a745;
+            color: white;
+            padding: 12px;
+            margin-top: 10px;
+            border: none;
+            font-size: 1rem;
+            text-transform: uppercase;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+
+        #start-btn:hover {
+            background: #218838;
+            transform: scale(1.02);
+        }
+
+        #start-btn:disabled {
+            background: #555;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        #info-panel {
+            font-size: 0.9rem;
+            line-height: 1.5;
+            color: #ddd;
+            margin-top: 15px;
+            padding-top: 15px;
+            border-top: 1px solid #444;
+        }
+
+        #designer-info {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            text-align: right;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 12px 18px;
+            border-radius: 8px;
+            font-size: 0.85rem;
+            line-height: 1.6;
+            border-right: 4px solid #4facfe;
+            backdrop-filter: blur(5px);
+        }
+
+        #designer-info b {
+            color: #4facfe;
+            font-size: 1rem;
+        }
+
+        #controls-hint {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            font-size: 0.8rem;
+            color: #888;
+        }
+
+        canvas { display: block; }
+    </style>
+</head>
+<body>
+
+    <div id="ui-container">
+        <h1>Mô phỏng Xen phủ</h1>
+        <div class="btn-group">
+            <button onclick="loadMolecule('H2')" id="btn-H2">Hydrogen (H₂)</button>
+            <button onclick="loadMolecule('Cl2')" id="btn-Cl2">Chlorine (Cl₂)</button>
+            <button onclick="loadMolecule('HF')" id="btn-HF">Hydrogen fluoride (HF)</button>
+            <button onclick="loadMolecule('O2')" id="btn-O2">Oxygen (O₂)</button>
+        </div>
+        
+        <button id="start-btn" onclick="startSimulation()">
+            ▶ Bắt đầu tiến lại gần
+        </button>
+
+        <div id="info-panel">
+            <strong id="mol-name" style="color: #4facfe; display: block; margin-bottom: 5px;">Chọn một phân tử</strong>
+            <p id="mol-desc" style="margin: 0;">Vui lòng chọn phân tử rồi nhấn "Bắt đầu".</p>
+        </div>
+    </div>
+
+    <div id="designer-info">
+        Giáo viên thiết kế:<br>
+        <b>HỒ THỊ MỘNG THU</b><br>
+        TỔ HOÁ SINH - THPT BÌNH AN
+    </div>
+
+    <div id="controls-hint">Chuột trái: Xoay | Cuộn: Phóng to | Chuột phải: Di chuyển</div>
+
+    <script>
+        let scene, camera, renderer, currentGroup;
+        let isDragging = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        const orbitRadius = 18;
+
+        let isAnimating = false;
+        let animationProgress = 0; 
+        let currentMoleculeId = 'H2';
+
+        const COLORS = {
+            s_orbital: 0x87CEEB,
+            p_orbital: 0xFB60A3,
+            axis: 0x666666
+        };
+
+        const MOLECULES = {
+            'H2': {
+                name: 'Hydrogen molecule (H₂)',
+                desc: 'Xen phủ s - s tạo liên kết σ. Hai orbital 1s tiến lại gần và xen phủ nhẹ vùng mật độ electron giữa hai hạt nhân.',
+                setup: createH2,
+                startDist: 10,
+                endDist: 2.5 
+            },
+            'Cl2': {
+                name: 'Chlorine molecule (Cl₂)',
+                desc: 'Xen phủ p - p tạo liên kết σ. Hai orbital 3p chứa electron độc thân tiến lại gần và xen phủ trục vừa phải.',
+                setup: createCl2,
+                startDist: 12,
+                endDist: 6.0 
+            },
+            'HF': {
+                name: 'Hydrogen fluoride molecule (HF)',
+                desc: 'Xen phủ s - p tạo liên kết σ. Orbital 1s của H (xanh) xen phủ nhẹ với orbital 2p của F (hồng).',
+                setup: createHF,
+                startDist: 10,
+                endDist: 4.2 
+            },
+            'O2': {
+                name: 'Oxygen molecule (O₂)',
+                desc: 'Liên kết đôi: 1 liên kết σ (xen phủ trục) và 1 liên kết π (xen phủ bên). Các đám mây electron π hiện rõ khi đạt khoảng cách liên kết.',
+                setup: createO2,
+                startDist: 12,
+                endDist: 6.0 
+            }
+        };
+
+        function init() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = orbitRadius;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.body.appendChild(renderer.domElement);
+
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+            scene.add(ambientLight);
+
+            const mainLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            mainLight.position.set(10, 10, 10);
+            scene.add(mainLight);
+
+            const grid = new THREE.GridHelper(40, 40, 0x222222, 0x111111);
+            grid.rotation.x = Math.PI / 2;
+            grid.position.z = -5;
+            scene.add(grid);
+
+            window.addEventListener('mousedown', () => isDragging = true);
+            window.addEventListener('mouseup', () => isDragging = false);
+            window.addEventListener('mousemove', onMouseMove);
+            window.addEventListener('wheel', onMouseWheel);
+            window.addEventListener('resize', onWindowResize);
+
+            loadMolecule('H2');
+            animate();
+        }
+
+        function createSOrbital(color) {
+            const geometry = new THREE.SphereGeometry(1.5, 48, 48);
+            const material = new THREE.MeshPhongMaterial({
+                color: color,
+                transparent: true,
+                opacity: 0.85,
+                shininess: 90
+            });
+            return new THREE.Mesh(geometry, material);
+        }
+
+        function createPOrbital(color, rotation = 0, opacity = 0.8) {
+            const group = new THREE.Group();
+            const points = [];
+            for (let i = 0; i < 20; i++) {
+                const x = Math.sin(i * 0.16) * 1.5;
+                const y = i * 0.18;
+                points.push(new THREE.Vector2(x, y));
+            }
+            const geometry = new THREE.LatheGeometry(points, 32);
+            const material = new THREE.MeshPhongMaterial({
+                color: color,
+                transparent: true,
+                opacity: opacity,
+                side: THREE.DoubleSide
+            });
+
+            const lobe1 = new THREE.Mesh(geometry, material);
+            const lobe2 = lobe1.clone();
+            lobe2.rotation.x = Math.PI;
+
+            group.add(lobe1);
+            group.add(lobe2);
+            group.rotation.z = rotation;
+            return group;
+        }
+
+        function createH2() {
+            const group = new THREE.Group();
+            group.add(createSOrbital(COLORS.s_orbital)); 
+            group.add(createSOrbital(COLORS.s_orbital)); 
+            return group;
+        }
+
+        function createCl2() {
+            const group = new THREE.Group();
+            group.add(createPOrbital(COLORS.p_orbital, Math.PI / 2));
+            group.add(createPOrbital(COLORS.p_orbital, Math.PI / 2));
+            return group;
+        }
+
+        function createHF() {
+            const group = new THREE.Group();
+            group.add(createSOrbital(COLORS.s_orbital));
+            group.add(createPOrbital(COLORS.p_orbital, Math.PI / 2));
+            return group;
+        }
+
+        function createO2() {
+            const group = new THREE.Group();
+            const atom1 = new THREE.Group();
+            atom1.add(createPOrbital(COLORS.p_orbital, Math.PI / 2)); 
+            atom1.add(createPOrbital(COLORS.p_orbital, 0, 0.4)); 
+            
+            const atom2 = new THREE.Group();
+            atom2.add(createPOrbital(COLORS.p_orbital, Math.PI / 2)); 
+            atom2.add(createPOrbital(COLORS.p_orbital, 0, 0.4)); 
+
+            group.add(atom1);
+            group.add(atom2);
+
+            const matPi = new THREE.MeshPhongMaterial({color: COLORS.p_orbital, transparent: true, opacity: 0});
+            const piRadiusX = 3.0; 
+            const curveTop = new THREE.EllipseCurve(0, 0, piRadiusX, 1.2, 0.2, Math.PI - 0.2, false, 0);
+            const geomTop = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curveTop.getPoints(50).map(p => new THREE.Vector3(p.x, p.y + 2.3, 0))), 20, 0.4, 8, false);
+            const cloudTop = new THREE.Mesh(geomTop, matPi);
+            cloudTop.name = "pi_cloud_top";
+            group.add(cloudTop);
+
+            const curveBottom = new THREE.EllipseCurve(0, 0, piRadiusX, 1.2, Math.PI + 0.2, Math.PI * 2 - 0.2, false, 0);
+            const geomBot = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curveBottom.getPoints(50).map(p => new THREE.Vector3(p.x, p.y - 2.3, 0))), 20, 0.4, 8, false);
+            const cloudBot = new THREE.Mesh(geomBot, matPi.clone());
+            cloudBot.name = "pi_cloud_bot";
+            group.add(cloudBot);
+
+            return group;
+        }
+
+        function loadMolecule(id) {
+            currentMoleculeId = id;
+            if (currentGroup) scene.remove(currentGroup);
+            
+            document.querySelectorAll('.btn-group button').forEach(btn => btn.classList.remove('active'));
+            document.getElementById(`btn-${id}`).classList.add('active');
+            
+            const data = MOLECULES[id];
+            document.getElementById('mol-name').innerText = data.name;
+            document.getElementById('mol-desc').innerText = data.desc;
+
+            currentGroup = data.setup();
+            scene.add(currentGroup);
+            
+            isAnimating = false;
+            animationProgress = 0;
+            document.getElementById('start-btn').disabled = false;
+            document.getElementById('start-btn').innerText = "▶ Bắt đầu tiến lại gần";
+
+            updateOrbitalPositions(0);
+        }
+
+        function startSimulation() {
+            if (isAnimating) return;
+            isAnimating = true;
+            animationProgress = 0;
+            document.getElementById('start-btn').disabled = true;
+            document.getElementById('start-btn').innerText = "Đang xen phủ...";
+        }
+
+        function updateOrbitalPositions(progress) {
+            if (!currentGroup) return;
+            const data = MOLECULES[currentMoleculeId];
+            const currentDist = data.startDist + (data.endDist - data.startDist) * progress;
+            
+            currentGroup.children[0].position.x = -currentDist / 2;
+            currentGroup.children[1].position.x = currentDist / 2;
+
+            if (currentMoleculeId === 'O2') {
+                const cloudTop = currentGroup.getObjectByName("pi_cloud_top");
+                const cloudBot = currentGroup.getObjectByName("pi_cloud_bot");
+                if (cloudTop && cloudBot) {
+                    const piOpacity = progress > 0.6 ? (progress - 0.6) * 2.5 : 0;
+                    cloudTop.material.opacity = Math.min(0.5, piOpacity);
+                    cloudBot.material.opacity = Math.min(0.5, piOpacity);
+                }
+            }
+        }
+
+        function onMouseMove(event) {
+            if (!isDragging) return;
+            const deltaMove = { x: event.offsetX - previousMousePosition.x, y: event.offsetY - previousMousePosition.y };
+            if (currentGroup) {
+                currentGroup.rotation.y += deltaMove.x * 0.005;
+                currentGroup.rotation.x += deltaMove.y * 0.005;
+            }
+            previousMousePosition = { x: event.offsetX, y: event.offsetY };
+        }
+
+        function onMouseWheel(event) {
+            camera.position.z += event.deltaY * 0.01;
+            camera.position.z = Math.max(5, Math.min(50, camera.position.z));
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if (isAnimating && animationProgress < 1) {
+                animationProgress += 0.006; 
+                if (animationProgress > 1) {
+                    animationProgress = 1;
+                    isAnimating = false;
+                    document.getElementById('start-btn').innerText = "✓ Đã xen phủ xong";
+                }
+                updateOrbitalPositions(animationProgress);
+            }
+            if (!isDragging && currentGroup) {
+                currentGroup.rotation.y += 0.001;
+            }
+            renderer.render(scene, camera);
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
